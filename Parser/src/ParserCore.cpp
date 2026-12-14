@@ -6,7 +6,7 @@
 //     every member can build trees safely).
 //   - Parser construction, token access, error recording.
 //   - parse() entry point.
-//   - parseProgram() production (TODO: Member 1).
+//   - parseProgram() production.
 // ===========================================================================
 
 #include "Parser.h"
@@ -193,13 +193,14 @@ ParseResult Parser::parse() {
 // ---------------------------------------------------------------------------
 
 // MEMBER 1
-// program -> statement-sequence
-// Expected AST: Program -> [0] StmtSequence.
-// Use makeNode(NodeKind::Program), parseStatementSequence(), addChild() and
-// freeTree() on failure. End of input is the end of the token vector; parse()
-// already rejects leftovers, so this function does not need an ENDOFFILE token.
+// Allocate the root only after the sequence succeeds. parse() checks for leftover tokens.
 ASTNode* Parser::parseProgram() {
-    // TODO(MEMBER 1): implement the program production described above.
-    error("parseProgram is not implemented yet (Member 1).");
-    return nullptr;
+    ASTNode* sequence = parseStatementSequence();
+    if (sequence == nullptr) {
+        return nullptr;
+    }
+
+    ASTNode* program = makeNode(NodeKind::Program);
+    addChild(program, sequence);
+    return program;
 }
