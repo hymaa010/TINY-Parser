@@ -1,47 +1,61 @@
-// ===========================================================================
-// BasicStatements.cpp  --  OWNER: MEMBER 3 (Basic Statements)
-//
-// Grammar productions implemented here:
-//   assign-stmt -> identifier := exp
-//   read-stmt   -> read identifier
-//   write-stmt  -> write exp
-// ===========================================================================
+#include <string>
 
 #include "Parser.h"
 
-// MEMBER 3
-// identifier := exp
-// Expected AST:
-//   AssignStmt -> [0] Identifier node (the target variable, value = name)
-//                 [1] expression node
-// Use expect(IDENTIFIER, ...), currentToken().value, expect(ASSIGN, ...),
-// parseExpression(), makeNode(), addChild() and freeTree() on failure.
+using namespace std;
+
+// Parses an assignment statement: identifier := expression.
 ASTNode* Parser::parseAssignStmt() {
-    // TODO(MEMBER 3): implement the production described above.
-    error("parseAssignStmt is not implemented yet (Member 3).");
-    return nullptr;
+    const string name = currentToken().value;
+    if (!expect(IDENTIFIER, "at the start of an assignment")) {
+        return nullptr;
+    }
+    if (!expect(ASSIGN, "after the variable '" + name + "' in an assignment")) {
+        return nullptr;
+    }
+
+    ASTNode* expression = parseExpression();
+    if (expression == nullptr) {
+        error("Expected an expression after ':=' in the assignment to '" + name + "'.");
+        return nullptr;
+    }
+
+    ASTNode* node = makeNode(NodeKind::AssignStmt);
+    ASTNode* target = makeNode(NodeKind::Identifier, name);
+    addChild(node, target);
+    addChild(node, expression);
+    return node;
 }
 
-// MEMBER 3
-// read identifier
-// Expected AST:
-//   ReadStmt -> [0] Identifier node (value = name)
-// Use expect(READ, ...), expect(IDENTIFIER, ...), makeNode(), addChild() and
-// freeTree() on failure.
+// Parses a read statement: read identifier.
 ASTNode* Parser::parseReadStmt() {
-    // TODO(MEMBER 3): implement the production described above.
-    error("parseReadStmt is not implemented yet (Member 3).");
-    return nullptr;
+    if (!expect(READ, "at the start of a read statement")) {
+        return nullptr;
+    }
+
+    const string name = currentToken().value;
+    if (!expect(IDENTIFIER, "after 'read'")) {
+        return nullptr;
+    }
+
+    ASTNode* node = makeNode(NodeKind::ReadStmt);
+    addChild(node, makeNode(NodeKind::Identifier, name));
+    return node;
 }
 
-// MEMBER 3
-// write exp
-// Expected AST:
-//   WriteStmt -> [0] expression node
-// Use expect(WRITE, ...), parseExpression(), makeNode(), addChild() and
-// freeTree() on failure.
+// Parses a write statement: write expression.
 ASTNode* Parser::parseWriteStmt() {
-    // TODO(MEMBER 3): implement the production described above.
-    error("parseWriteStmt is not implemented yet (Member 3).");
-    return nullptr;
+    if (!expect(WRITE, "at the start of a write statement")) {
+        return nullptr;
+    }
+
+    ASTNode* expression = parseExpression();
+    if (expression == nullptr) {
+        error("Expected an expression after 'write'.");
+        return nullptr;
+    }
+
+    ASTNode* node = makeNode(NodeKind::WriteStmt);
+    addChild(node, expression);
+    return node;
 }
