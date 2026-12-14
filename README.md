@@ -8,7 +8,7 @@ A C++17 implementation of a recursive-descent parser for the TINY programming la
 - AST construction and syntax-tree rendering
 - Token input through pasted text or a token file
 - SDL2 desktop GUI
-- Scanner and parser test inputs
+- Parser token test inputs
 - Team role and implementation plans
 
 ## Technologies
@@ -45,21 +45,49 @@ sudo apt update
 sudo apt install build-essential cmake libsdl2-dev
 ```
 
+### Windows (vcpkg and Visual Studio)
+
+Install Visual Studio with the C++ desktop workload, CMake, and vcpkg, then:
+
+```powershell
+vcpkg install sdl2:x64-windows
+```
+
 ## Build
 
-From the repository root:
+From the repository root.
+
+Linux/macOS:
 
 ```bash
 cmake -S . -B build
 cmake --build build
 ```
 
-This creates `build/tiny_parser`, the SDL2 GUI parser executable.
+This creates `build/tiny_parser`.
+
+Windows PowerShell (with vcpkg at `C:\vcpkg`; change the path if yours differs):
+
+```powershell
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake -A x64
+cmake --build build --config Release
+```
+
+This creates `build\Release\tiny_parser.exe`. For a dynamic SDL2 build, copy
+`C:\vcpkg\installed\x64-windows\bin\SDL2.dll` next to the `.exe` before sharing it.
 
 ## Run the GUI
 
+Linux/macOS:
+
 ```bash
 ./build/tiny_parser
+```
+
+Windows PowerShell:
+
+```powershell
+.\build\Release\tiny_parser.exe
 ```
 
 In the GUI:
@@ -75,6 +103,7 @@ In the GUI:
 2. Alternatively, enter or select a path to a token file in the file-path field.
 3. Press **Load File** to load tokens from disk or **Parse** to parse the entered text.
 4. Successful parses display a syntax tree; rejected input displays the parser error and nearby token.
+5. Use **Fit**, **+**, and **−** in the syntax-tree header to zoom, drag inside the tree to pan, scroll over the tree to move vertically (hold **Shift** for horizontal), and drag the divider between the panels to resize them.
 
 Blank lines in token input are allowed. Valid token names and examples are documented in `Parser/include/Token.h` and `Parser_Plan/`.
 
@@ -82,7 +111,7 @@ Blank lines in token input are allowed. Valid token names and examples are docum
 
 ### Parser token tests
 
-The parser test inputs are under `Parser/tests/`. They are token-list files in `value, TOKEN_TYPE` format and can be loaded through the GUI or with the token loader when a test executable is added by the team.
+The parser test inputs are under `Parser/tests/`. They are token-list files in `value, TOKEN_TYPE` format and can be loaded through the GUI or with the token loader when a test executable is added by the team. `Parser/tests/manual_test.tokens.txt` is a ready-to-load example covering nested factors and control flow.
 
 The planning documents describe the intended implementation phases and assigned file ownership:
 

@@ -29,6 +29,7 @@ namespace {
 
 const int kPad = 12;
 const int kScale = 2;
+const int kWindowMargin = 16;
 
 enum class Tone { Neutral, Good, Bad };
 
@@ -46,6 +47,12 @@ struct GuiState {
     int tokenScroll;
     int treeScrollX;
     int treeScrollY;
+    float treeZoom;
+    int splitLeftW;
+    bool treePanning;
+    bool resizing;
+    int panLastX;
+    int panLastY;
 
     GuiState()
         : tokenText(
@@ -62,7 +69,13 @@ struct GuiState {
           pathCaret(0),
           tokenScroll(0),
           treeScrollX(0),
-          treeScrollY(0) {}
+          treeScrollY(0),
+          treeZoom(1.0f),
+          splitLeftW(0),
+          treePanning(false),
+          resizing(false),
+          panLastX(0),
+          panLastY(0) {}
 };
 
 struct Layout {
@@ -77,6 +90,10 @@ struct Layout {
     SDL_Rect statusPanel;
     SDL_Rect treePanel;
     SDL_Rect treeArea;
+    SDL_Rect splitter;
+    SDL_Rect fitBtn;
+    SDL_Rect zoomInBtn;
+    SDL_Rect zoomOutBtn;
     int tokenLabelY;
     int pathLabelY;
 };
@@ -249,11 +266,36 @@ void actionClear(GuiState& s) {
     setStatus(s, Tone::Neutral, "Ready", "Input cleared.");
 }
 
+void resetTreeView(GuiState& s) {
+    s.treeScrollX = 0;
+    s.treeScrollY = 0;
+}
+
+void actionTreeFit(GuiState& s, BitmapFont& font, const Layout& L) {
+    const TreeMetrics metrics = measureSyntaxTree(font, s.root, 2);
+    if (metrics.width <= 0 || metrics.height <= 0) {
+        s.treeZoom = 1.0f;
+        resetTreeView(s);
+        return;
+    }
+    const float fitX = static_cast<float>(L.treeArea.w) / metrics.width;
+    const float fitY = static_cast<float>(L.treeArea.h) / metrics.height;
+    s.treeZoom = std::max(0.2f, std::min(1.0f, std::min(fitX, fitY)));
+    resetTreeView(s);
+}
+
+void actionTreeZoom(GuiState& s, int delta) {
+    const float factor = delta > 0 ? 1.25f : 0.8f;
+    s.treeZoom = std::max(0.2f, std::min(2.5f, s.treeZoom * factor));
+    resetTreeView(s);
+}
+
 // ----- layout --------------------------------------------------------------
 
-Layout computeLayout(int width, int height) {
+Layout computeLayout(int width, int height, const BitmapFont& font,
+                     int requestedLeftW) {
     Layout L;
-    const int margin = 16;
+    const int margin = kWindowMargin;
     const int headerH = 58;
 
     L.header = { 0, 0, width, headerH };
@@ -264,20 +306,15 @@ Layout computeLayout(int width, int height) {
         contentH = 260;
     }
 
-    int leftW = (width - 3 * margin) / 2;
-    if (leftW < 380) {
-        leftW = 380;
-    }
-    if (leftW > width - 2 * margin - 280) {
-        leftW = width - 2 * margin - 280;
-    }
-    if (leftW < 260) {
-        leftW = 260;
-    }
+    const int maxLeftW = std::max(240, width - 3 * margin - 280);
+    int leftW = requestedLeftW > 0 ? requestedLeftW : (width - 3 * margin) / 2;
+    leftW = std::min(leftW, maxLeftW);
+    leftW = std::max(std::min(260, maxLeftW), leftW);
 
     L.left = { margin, contentY, leftW, contentH };
     const int rightX = margin * 2 + leftW;
     L.right = { rightX, contentY, width - rightX - margin, contentH };
+    L.splitter = { L.left.x + L.left.w, contentY, margin, contentH };
 
     // Left column internals.
     const int px = L.left.x + kPad;
@@ -300,12 +337,13 @@ Layout computeLayout(int width, int height) {
     L.pathBox = { px, L.pathLabelY + pathLabelH + 2, innerW, pathBoxH };
 
     const int buttonsY = L.pathBox.y + L.pathBox.h + 12;
-    const int loadW = 120;
-    const int clearW = 90;
+    const int buttonPad = 4;
     const int gap = 10;
+    const int loadW = font.textWidth("Load File", kScale) + 2 * buttonPad;
+    const int clearW = font.textWidth("Clear", kScale) + 2 * buttonPad;
+    const int parseW = font.textWidth("Parse", kScale) + 2 * buttonPad;
     L.loadBtn = { px, buttonsY, loadW, buttonH };
     L.clearBtn = { px + loadW + gap, buttonsY, clearW, buttonH };
-    const int parseW = 110;
     L.parseBtn = { px + innerW - parseW, buttonsY, parseW, buttonH };
 
     // Right column internals.
@@ -319,6 +357,19 @@ Layout computeLayout(int width, int height) {
     }
     L.treeArea = { L.treePanel.x + 8, L.treePanel.y + 30,
                    L.treePanel.w - 16, L.treePanel.h - 38 };
+
+    const int treeBtnH = 22;
+    const int treeBtnY = L.treePanel.y + 6;
+    const int treeBtnGap = 6;
+    int treeBtnX = L.treePanel.x + L.treePanel.w - kPad;
+    auto placeTreeButton = [&](SDL_Rect& rc, const char* label) {
+        const int w = font.textWidth(label, kScale) + 8;
+        rc = { treeBtnX - w, treeBtnY, w, treeBtnH };
+        treeBtnX -= w + treeBtnGap;
+    };
+    placeTreeButton(L.zoomOutBtn, "-");
+    placeTreeButton(L.zoomInBtn, "+");
+    placeTreeButton(L.fitBtn, "Fit");
 
     return L;
 }
@@ -482,9 +533,32 @@ void drawStatus(SDL_Renderer* r, BitmapFont& font, const GuiState& s,
     SDL_RenderSetClipRect(r, nullptr);
 }
 
+void drawScrollbars(SDL_Renderer* r, GuiState& s, const SDL_Rect& area,
+                    const TreeMetrics& metrics) {
+    const int thickness = 8;
+
+    if (metrics.width > area.w) {
+        const int maxScroll = metrics.width - area.w;
+        s.treeScrollX = std::max(0, std::min(s.treeScrollX, maxScroll));
+        const int thumbW = std::max(24, area.w * area.w / metrics.width);
+        const int x = area.x + (area.w - thumbW) * s.treeScrollX / maxScroll;
+        fillRect(r, SDL_Rect{ x, area.y + area.h - thickness, thumbW, thickness },
+                 SDL_Color{ 150, 156, 170, 255 });
+    }
+
+    if (metrics.height > area.h) {
+        const int maxScroll = metrics.height - area.h;
+        s.treeScrollY = std::max(0, std::min(s.treeScrollY, maxScroll));
+        const int thumbH = std::max(24, area.h * area.h / metrics.height);
+        const int y = area.y + (area.h - thumbH) * s.treeScrollY / maxScroll;
+        fillRect(r, SDL_Rect{ area.x + area.w - thickness, y, thickness, thumbH },
+                 SDL_Color{ 150, 156, 170, 255 });
+    }
+}
+
 void renderFrame(SDL_Renderer* r, BitmapFont& font, GuiState& s, int width,
                  int height, int mouseX, int mouseY) {
-    const Layout L = computeLayout(width, height);
+    const Layout L = computeLayout(width, height, font, s.splitLeftW);
 
     fillRect(r, SDL_Rect{ 0, 0, width, height }, SDL_Color{ 28, 30, 38, 255 });
     fillRect(r, L.header, SDL_Color{ 34, 37, 46, 255 });
@@ -502,6 +576,12 @@ void renderFrame(SDL_Renderer* r, BitmapFont& font, GuiState& s, int width,
     strokeRect(r, L.left, SDL_Color{ 56, 60, 72, 255 });
     fillRect(r, L.right, SDL_Color{ 244, 245, 249, 255 });
     strokeRect(r, L.right, SDL_Color{ 56, 60, 72, 255 });
+    fillRect(r, L.splitter, SDL_Color{ 56, 60, 72, 255 });
+    const int gripY = L.splitter.y + L.splitter.h / 2 - 20;
+    for (int i = 0; i < 3; ++i) {
+        fillRect(r, SDL_Rect{ L.splitter.x + 5, gripY + i * 10, 6, 4 },
+                 SDL_Color{ 150, 156, 170, 255 });
+    }
 
     // Left labels.
     font.drawText(r, L.left.x + kPad, L.tokenLabelY,
@@ -519,6 +599,12 @@ void renderFrame(SDL_Renderer* r, BitmapFont& font, GuiState& s, int width,
                pointIn(L.clearBtn, mouseX, mouseY));
     drawButton(r, font, L.parseBtn, "Parse", true,
                pointIn(L.parseBtn, mouseX, mouseY));
+    drawButton(r, font, L.fitBtn, "Fit", false,
+               pointIn(L.fitBtn, mouseX, mouseY));
+    drawButton(r, font, L.zoomInBtn, "+", false,
+               pointIn(L.zoomInBtn, mouseX, mouseY));
+    drawButton(r, font, L.zoomOutBtn, "-", false,
+               pointIn(L.zoomOutBtn, mouseX, mouseY));
 
     // Right side.
     drawStatus(r, font, s, L.statusPanel);
@@ -527,7 +613,14 @@ void renderFrame(SDL_Renderer* r, BitmapFont& font, GuiState& s, int width,
     strokeRect(r, L.treePanel, SDL_Color{ 205, 208, 216, 255 });
     font.drawText(r, L.treePanel.x + 12, L.treePanel.y + 9, "SYNTAX TREE",
                   kScale, SDL_Color{ 130, 134, 144, 255 });
-    renderSyntaxTree(r, font, s.root, L.treeArea, s.treeScrollX, s.treeScrollY);
+    const TreeMetrics logicalMetrics = measureSyntaxTree(font, s.root, 2);
+    const TreeMetrics metrics = {
+        static_cast<int>(logicalMetrics.width * s.treeZoom + 0.5f),
+        static_cast<int>(logicalMetrics.height * s.treeZoom + 0.5f)
+    };
+    renderSyntaxTree(r, font, s.root, L.treeArea, s.treeScrollX, s.treeScrollY,
+                     2, s.treeZoom);
+    drawScrollbars(r, s, L.treeArea, metrics);
 }
 
 } // namespace
@@ -576,7 +669,7 @@ int runGui() {
         int width = 0;
         int height = 0;
         SDL_GetWindowSize(window, &width, &height);
-        const Layout layout = computeLayout(width, height);
+        const Layout layout = computeLayout(width, height, font, state.splitLeftW);
 
         int mouseX = 0;
         int mouseY = 0;
@@ -592,6 +685,10 @@ int runGui() {
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                 const int mx = e.button.x;
                 const int my = e.button.y;
+                if (pointIn(layout.splitter, mx, my)) {
+                    state.resizing = true;
+                    continue;
+                }
                 if (pointIn(layout.tokenBox, mx, my)) {
                     state.focus = 1;
                     const int lineH = lineHeight(font);
@@ -629,8 +726,40 @@ int runGui() {
                     actionClear(state);
                 } else if (pointIn(layout.parseBtn, mx, my)) {
                     actionParse(state);
+                } else if (pointIn(layout.fitBtn, mx, my)) {
+                    actionTreeFit(state, font, layout);
+                } else if (pointIn(layout.zoomInBtn, mx, my)) {
+                    actionTreeZoom(state, 1);
+                } else if (pointIn(layout.zoomOutBtn, mx, my)) {
+                    actionTreeZoom(state, -1);
+                } else if (pointIn(layout.treeArea, mx, my)) {
+                    state.treePanning = true;
+                    state.panLastX = mx;
+                    state.panLastY = my;
+                    state.focus = 0;
                 } else {
                     state.focus = 0;
+                }
+                continue;
+            }
+
+            if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+                state.resizing = false;
+                state.treePanning = false;
+                continue;
+            }
+
+            if (e.type == SDL_MOUSEMOTION) {
+                if (state.resizing) {
+                    const int maxLeftW = std::max(240, width - 3 * kWindowMargin - 280);
+                    const int desired = e.motion.x - kWindowMargin;
+                    state.splitLeftW = std::max(std::min(260, maxLeftW),
+                                                std::min(desired, maxLeftW));
+                } else if (state.treePanning) {
+                    state.treeScrollX += state.panLastX - e.motion.x;
+                    state.treeScrollY += state.panLastY - e.motion.y;
+                    state.panLastX = e.motion.x;
+                    state.panLastY = e.motion.y;
                 }
                 continue;
             }
@@ -648,7 +777,7 @@ int runGui() {
                                         (layout.tokenBox.h - 2 * kPad));
                     state.tokenScroll =
                         std::max(0, std::min(state.tokenScroll, maxScroll));
-                } else if (pointIn(layout.treeArea, mouseX, mouseY)) {
+                } else if (pointIn(layout.treePanel, mouseX, mouseY)) {
                     if ((SDL_GetModState() & KMOD_SHIFT) != 0) {
                         state.treeScrollX =
                             std::max(0, state.treeScrollX - step * 40);

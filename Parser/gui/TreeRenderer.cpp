@@ -1,11 +1,3 @@
-// ===========================================================================
-// TreeRenderer.cpp  --  OWNER: MEMBER 6 (GUI)
-//
-// Generic syntax-tree renderer. It consumes the ASTNode tree produced by the
-// parser, measures every subtree, lays the nodes out top-down, and draws boxes
-// plus parent/child connectors. No parser knowledge is required here.
-// ===========================================================================
-
 #include "TreeRenderer.h"
 
 #include <algorithm>
@@ -14,12 +6,23 @@
 
 namespace {
 
-const int kScale = 2;
-const int kPadX = 10;
-const int kPadY = 7;
-const int kSiblingGap = 18;
-const int kLevelGap = 30;
-const int kMargin = 16;
+struct LayoutConfig {
+    int scale;
+    int padX;
+    int padY;
+    int siblingGap;
+    int levelGap;
+    int margin;
+};
+
+LayoutConfig configFor(int scale) {
+    scale = std::max(1, std::min(3, scale));
+    return { scale, 5 * scale, 4 * scale, 9 * scale, 15 * scale, 8 * scale };
+}
+
+int scaledValue(int value, float zoom) {
+    return static_cast<int>(value * zoom + 0.5f);
+}
 
 struct LayoutNode {
     const ASTNode* node = nullptr;
@@ -32,10 +35,10 @@ struct LayoutNode {
     std::vector<LayoutNode> children;
 };
 
-int measure(LayoutNode& layout, BitmapFont& font) {
+int measure(LayoutNode& layout, BitmapFont& font, const LayoutConfig& cfg) {
     const std::string label = nodeLabel(layout.node);
-    layout.w = font.textWidth(label, kScale) + 2 * kPadX;
-    layout.h = font.glyphHeight(kScale) + 2 * kPadY;
+    layout.w = font.textWidth(label, cfg.scale) + 2 * cfg.padX;
+    layout.h = font.glyphHeight(cfg.scale) + 2 * cfg.padY;
 
     int childTotal = 0;
     for (const ASTNode* child : layout.node->children) {
@@ -44,19 +47,20 @@ int measure(LayoutNode& layout, BitmapFont& font) {
         }
         layout.children.emplace_back();
         layout.children.back().node = child;
-        childTotal += measure(layout.children.back(), font);
+        childTotal += measure(layout.children.back(), font, cfg);
     }
     if (!layout.children.empty()) {
-        childTotal += kSiblingGap * (static_cast<int>(layout.children.size()) - 1);
+        childTotal += cfg.siblingGap * (static_cast<int>(layout.children.size()) - 1);
     }
 
     layout.subtreeW = std::max(layout.w, childTotal);
     return layout.subtreeW;
 }
 
-void place(LayoutNode& layout, int left, int depth, int levelHeight) {
+void place(LayoutNode& layout, int left, int depth, int levelHeight,
+           const LayoutConfig& cfg) {
     layout.subtreeX = left;
-    layout.y = kMargin + depth * levelHeight;
+    layout.y = cfg.margin + depth * levelHeight;
     layout.x = left + (layout.subtreeW - layout.w) / 2;
 
     if (layout.children.empty()) {
@@ -67,13 +71,22 @@ void place(LayoutNode& layout, int left, int depth, int levelHeight) {
     for (const LayoutNode& child : layout.children) {
         childTotal += child.subtreeW;
     }
-    childTotal += kSiblingGap * (static_cast<int>(layout.children.size()) - 1);
+    childTotal += cfg.siblingGap * (static_cast<int>(layout.children.size()) - 1);
 
     int cursor = left + (layout.subtreeW - childTotal) / 2;
     for (LayoutNode& child : layout.children) {
-        place(child, cursor, depth + 1, levelHeight);
-        cursor += child.subtreeW + kSiblingGap;
+        place(child, cursor, depth + 1, levelHeight, cfg);
+        cursor += child.subtreeW + cfg.siblingGap;
     }
+}
+
+LayoutNode buildLayout(BitmapFont& font, const ASTNode* root,
+                       const LayoutConfig& cfg) {
+    LayoutNode layout;
+    layout.node = root;
+    measure(layout, font, cfg);
+    place(layout, cfg.margin, 0, layout.h + cfg.levelGap, cfg);
+    return layout;
 }
 
 void collectExtent(const LayoutNode& layout, int& contentW, int& contentH) {
@@ -85,22 +98,28 @@ void collectExtent(const LayoutNode& layout, int& contentW, int& contentH) {
 }
 
 void drawConnectors(SDL_Renderer* renderer, const LayoutNode& layout,
-                    int originX, int originY, SDL_Color color) {
+                    int originX, int originY, SDL_Color color, float zoom) {
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    const int parentX = originX + layout.x + layout.w / 2;
-    const int parentY = originY + layout.y + layout.h;
+    const int parentX =
+        originX + scaledValue(layout.x, zoom) + scaledValue(layout.w, zoom) / 2;
+    const int parentY =
+        originY + scaledValue(layout.y + layout.h, zoom);
 
     for (const LayoutNode& child : layout.children) {
-        const int childX = originX + child.x + child.w / 2;
-        const int childY = originY + child.y;
+        const int childX =
+            originX + scaledValue(child.x, zoom) + scaledValue(child.w, zoom) / 2;
+        const int childY = originY + scaledValue(child.y, zoom);
         SDL_RenderDrawLine(renderer, parentX, parentY, childX, childY);
-        drawConnectors(renderer, child, originX, originY, color);
+        drawConnectors(renderer, child, originX, originY, color, zoom);
     }
 }
 
 void drawNodeBoxes(SDL_Renderer* renderer, BitmapFont& font,
-                   const LayoutNode& layout, int originX, int originY) {
-    SDL_Rect box = { originX + layout.x, originY + layout.y, layout.w, layout.h };
+                   const LayoutNode& layout, int originX, int originY,
+                   const LayoutConfig& cfg, float zoom) {
+    SDL_Rect box = { originX + scaledValue(layout.x, zoom),
+                     originY + scaledValue(layout.y, zoom),
+                     scaledValue(layout.w, zoom), scaledValue(layout.h, zoom) };
 
     SDL_Color fill = { 236, 240, 248, 255 };
     SDL_Color border = { 86, 100, 128, 255 };
@@ -115,25 +134,44 @@ void drawNodeBoxes(SDL_Renderer* renderer, BitmapFont& font,
     SDL_RenderDrawRect(renderer, &box);
 
     const std::string label = nodeLabel(layout.node);
-    const int textW = font.textWidth(label, kScale);
-    const int textH = font.glyphHeight(kScale);
-    font.drawText(renderer, box.x + (box.w - textW) / 2,
-                  box.y + (box.h - textH) / 2, label, kScale,
+    const int textW = scaledValue(font.textWidth(label, cfg.scale), zoom);
+    const int textH = scaledValue(font.glyphHeight(cfg.scale), zoom);
+    const int textX = box.x + (box.w - textW) / 2;
+    const int textY = box.y + (box.h - textH) / 2;
+    SDL_RenderSetScale(renderer, zoom, zoom);
+    font.drawText(renderer, static_cast<int>(textX / zoom),
+                  static_cast<int>(textY / zoom), label, cfg.scale,
                   SDL_Color{ 38, 42, 52, 255 });
+    SDL_RenderSetScale(renderer, 1.0f, 1.0f);
 
     for (const LayoutNode& child : layout.children) {
-        drawNodeBoxes(renderer, font, child, originX, originY);
+        drawNodeBoxes(renderer, font, child, originX, originY, cfg, zoom);
     }
 }
 
 } // namespace
+
+TreeMetrics measureSyntaxTree(BitmapFont& font, const ASTNode* root, int scale) {
+    if (root == nullptr) {
+        return { 0, 0 };
+    }
+    const LayoutConfig cfg = configFor(scale);
+    const LayoutNode layout = buildLayout(font, root, cfg);
+
+    int contentW = 0;
+    int contentH = 0;
+    collectExtent(layout, contentW, contentH);
+    return { contentW + cfg.margin, contentH + cfg.margin };
+}
 
 void renderSyntaxTree(SDL_Renderer* renderer,
                       BitmapFont& font,
                       const ASTNode* root,
                       const SDL_Rect& area,
                       int scrollX,
-                      int scrollY) {
+                      int scrollY,
+                      int scale,
+                      float zoom) {
     if (renderer == nullptr) {
         return;
     }
@@ -152,42 +190,41 @@ void renderSyntaxTree(SDL_Renderer* renderer,
         }
     }
 
+    const LayoutConfig cfg = configFor(scale);
+    const float drawZoom = std::max(0.1f, zoom);
     if (root == nullptr) {
         const std::string message = "No syntax tree yet.";
-        const int textW = font.textWidth(message, kScale);
+        const int textW = font.textWidth(message, cfg.scale);
         font.drawText(renderer, area.x + (area.w - textW) / 2,
-                      area.y + area.h / 2, message, kScale,
+                      area.y + area.h / 2, message, cfg.scale,
                       SDL_Color{ 120, 124, 134, 255 });
         SDL_RenderSetClipRect(renderer, nullptr);
         return;
     }
 
-    LayoutNode layout;
-    layout.node = root;
-    measure(layout, font);
-
-    const int levelHeight = layout.h + kLevelGap;
-    place(layout, kMargin, 0, levelHeight);
+    const LayoutNode layout = buildLayout(font, root, cfg);
 
     int contentW = 0;
     int contentH = 0;
     collectExtent(layout, contentW, contentH);
-    contentW += kMargin;
-    contentH += kMargin;
+    contentW += cfg.margin;
+    contentH += cfg.margin;
 
-    const int maxScrollX = std::max(0, contentW - area.w);
-    const int maxScrollY = std::max(0, contentH - area.h);
+    const int viewW = scaledValue(contentW, drawZoom);
+    const int viewH = scaledValue(contentH, drawZoom);
+    const int maxScrollX = std::max(0, viewW - area.w);
+    const int maxScrollY = std::max(0, viewH - area.h);
     scrollX = std::max(0, std::min(scrollX, maxScrollX));
     scrollY = std::max(0, std::min(scrollY, maxScrollY));
 
-    const int offsetX = (contentW <= area.w) ? (area.w - contentW) / 2 : -scrollX;
-    const int offsetY = (contentH <= area.h) ? (area.h - contentH) / 2 : -scrollY;
+    const int offsetX = (viewW <= area.w) ? (area.w - viewW) / 2 : -scrollX;
+    const int offsetY = (viewH <= area.h) ? (area.h - viewH) / 2 : -scrollY;
     const int originX = area.x + offsetX;
     const int originY = area.y + offsetY;
 
     drawConnectors(renderer, layout, originX, originY,
-                   SDL_Color{ 150, 156, 170, 255 });
-    drawNodeBoxes(renderer, font, layout, originX, originY);
+                   SDL_Color{ 150, 156, 170, 255 }, drawZoom);
+    drawNodeBoxes(renderer, font, layout, originX, originY, cfg, drawZoom);
 
     SDL_RenderSetClipRect(renderer, nullptr);
 }
