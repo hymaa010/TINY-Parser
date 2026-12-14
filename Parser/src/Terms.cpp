@@ -1,6 +1,5 @@
 #include "Parser.h"
 
-// term -> factor { ('*' | '/') factor }
 ASTNode* Parser::parseTerm() {
     ASTNode* left = parseFactor();
     if (left == nullptr) {

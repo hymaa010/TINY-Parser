@@ -1,26 +1,31 @@
-// ===========================================================================
-// Factors.cpp  --  OWNER: MEMBER 6 (Factors and GUI)
-//
-// Grammar production implemented here:
-//   factor -> '(' exp ')' | number | identifier
-//
-// This is the base of the expression call chain:
-//   parseExpression -> parseSimpleExpression -> parseTerm -> parseFactor
-// ===========================================================================
-
 #include "Parser.h"
 
-// MEMBER 6
-// factor -> '(' exp ')' | NUMBER | IDENTIFIER
-// Expected AST:
-//   NUMBER      -> makeNode(NodeKind::Number, value)      value = digits
-//   IDENTIFIER  -> makeNode(NodeKind::Identifier, value)  value = name
-//   '(' exp ')' -> return the inner expression node directly (no extra node)
-//                  after consuming both brackets.
-// Use check()/match()/advance(), currentToken().value, parseExpression(),
-// expect(CLOSEDBRACKET, ...), makeNode() and freeTree() on failure.
 ASTNode* Parser::parseFactor() {
-    // TODO(MEMBER 6): implement the production described above.
-    error("parseFactor is not implemented yet (Member 6).");
+    if (check(NUMBER)) {
+        const std::string value = currentToken().value;
+        advance();
+        return makeNode(NodeKind::Number, value);
+    }
+
+    if (check(IDENTIFIER)) {
+        const std::string value = currentToken().value;
+        advance();
+        return makeNode(NodeKind::Identifier, value);
+    }
+
+    if (match(OPENBRACKET)) {
+        ASTNode* expression = parseExpression();
+        if (expression == nullptr) {
+            return nullptr;
+        }
+        if (!expect(CLOSEDBRACKET, "after parenthesized expression")) {
+            freeTree(expression);
+            return nullptr;
+        }
+        return expression;
+    }
+
+    error("Expected a number, identifier or '(' but found " +
+          describeToken(currentToken()) + ".");
     return nullptr;
 }

@@ -46,10 +46,10 @@ ASTNode* Parser::parseIfStmt() {
     if (!thenBranch) { freeTree(node); return nullptr; }
     addChild(node, thenBranch);
 
-    if (match(ELSE)) {                                   
-        ASTNode* elseBranch = parseStatementSequence();  
+    if (match(ELSE)) {
+        ASTNode* elseBranch = parseStatementSequence();
         if (!elseBranch) { freeTree(node); return nullptr; }
-        addChild(node, elseBranch);                      
+        addChild(node, elseBranch);
     }
 
     if (!expect(END, "Expected 'end' to close the if statement.")) {

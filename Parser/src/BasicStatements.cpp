@@ -4,7 +4,6 @@
 
 using namespace std;
 
-// Parses an assignment statement: identifier := expression.
 ASTNode* Parser::parseAssignStmt() {
     const string name = currentToken().value;
     if (!expect(IDENTIFIER, "at the start of an assignment")) {
@@ -27,7 +26,6 @@ ASTNode* Parser::parseAssignStmt() {
     return node;
 }
 
-// Parses a read statement: read identifier.
 ASTNode* Parser::parseReadStmt() {
     if (!expect(READ, "at the start of a read statement")) {
         return nullptr;
@@ -43,7 +41,6 @@ ASTNode* Parser::parseReadStmt() {
     return node;
 }
 
-// Parses a write statement: write expression.
 ASTNode* Parser::parseWriteStmt() {
     if (!expect(WRITE, "at the start of a write statement")) {
         return nullptr;

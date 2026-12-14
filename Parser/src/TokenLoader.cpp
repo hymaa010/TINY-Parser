@@ -1,15 +1,3 @@
-// ===========================================================================
-// TokenLoader.cpp  --  OWNER: MEMBER 5 (Terms and Token Input)
-//
-// Converts the textual token list (textbox or file) into std::vector<Token>.
-// This is the ONLY place that parses the "value, TYPE" format, so both GUI
-// input methods share the same validation and error messages.
-//
-// Input format (one token per line, blank lines allowed):
-//     value , TOKENTYPE
-// Examples: "x, IDENTIFIER", ":=, ASSIGN", "4, NUMBER", ";, SEMICOLON".
-// ===========================================================================
-
 #include "TokenLoader.h"
 
 #include <fstream>
@@ -35,9 +23,8 @@ TokenLoadResult fail(int line, const std::string& message) {
     return result;
 }
 
-} // namespace
+}
 
-// MEMBER 5
 TokenLoadResult loadTokensFromText(const std::string& text) {
     TokenLoadResult result;
     std::istringstream input(text);
@@ -102,7 +89,6 @@ TokenLoadResult loadTokensFromText(const std::string& text) {
     return result;
 }
 
-// MEMBER 5
 TokenLoadResult loadTokensFromFile(const std::string& path) {
     if (path.empty()) {
         return fail(-1, "No file path provided.");
@@ -122,7 +108,6 @@ TokenLoadResult loadTokensFromFile(const std::string& path) {
     return loadTokensFromText(buffer.str());
 }
 
-// MEMBER 5
 std::string tokensToText(const std::vector<Token>& tokens) {
     std::string text;
     for (size_t i = 0; i < tokens.size(); ++i) {
