@@ -22,8 +22,6 @@
 // exp -> simple-exp [ ( '<' | '=' ) simple-exp ]
 // Expected AST: the simple-expression node, or a BinaryOp with value "<" or
 // "=" whose children are the left and right simple expressions.
-// The call to parseSimpleExpression() is already wired. The optional
-// comparison branch is the remaining TODO.
 ASTNode* Parser::parseExpression() {
     ASTNode* left = parseSimpleExpression();
     if (left == nullptr) {
@@ -31,12 +29,18 @@ ASTNode* Parser::parseExpression() {
     }
 
     if (check(LESSTHAN) || check(EQUAL)) {
-        // TODO(MEMBER 4): capture the operator value, advance(), parse the
-        // right simple expression, and wrap both sides in a BinaryOp node.
-        // Use freeTree(left) if the right side fails.
-        freeTree(left);
-        error("parseExpression comparison is not implemented yet (Member 4).");
-        return nullptr;
+        const std::string op = currentToken().value;
+        advance();
+        ASTNode* right = parseSimpleExpression();
+        if (right == nullptr) {
+            freeTree(left);
+            return nullptr;
+        }
+
+        ASTNode* comparison = makeNode(NodeKind::BinaryOp, op);
+        addChild(comparison, left);
+        addChild(comparison, right);
+        return comparison;
     }
 
     return left;
@@ -46,22 +50,25 @@ ASTNode* Parser::parseExpression() {
 // simple-exp -> term { ( '+' | '-' ) term }
 // Expected AST: a left-associative chain of BinaryOp nodes with value "+" or
 // "-"; each node has [left, right] children.
-// The call to parseTerm() is already wired. The operator loop is the remaining
-// TODO.
 ASTNode* Parser::parseSimpleExpression() {
     ASTNode* left = parseTerm();
     if (left == nullptr) {
         return nullptr;
     }
 
-    if (check(PLUS) || check(MINUS)) {
-        // TODO(MEMBER 4): loop while the current token is PLUS or MINUS;
-        // capture the operator, advance(), parse the right term, and wrap the
-        // accumulated tree and the new term in a BinaryOp node.
-        // Use freeTree(left) if a right-hand term fails.
-        freeTree(left);
-        error("parseSimpleExpression '+'/'-' loop is not implemented yet (Member 4).");
-        return nullptr;
+    while (check(PLUS) || check(MINUS)) {
+        const std::string op = currentToken().value;
+        advance();
+        ASTNode* right = parseTerm();
+        if (right == nullptr) {
+            freeTree(left);
+            return nullptr;
+        }
+
+        ASTNode* binary = makeNode(NodeKind::BinaryOp, op);
+        addChild(binary, left);
+        addChild(binary, right);
+        left = binary;
     }
 
     return left;
